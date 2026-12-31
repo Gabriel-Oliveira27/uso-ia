@@ -11,6 +11,9 @@ Window {
                                   | Qt.FramelessWindowHint
                                   | (ponte.naFrente ? Qt.WindowStaysOnTopHint : 0)
 
+    property bool puxada: false
+    property bool arrastada: false
+
     flags: marcas
     title: "Uso de IA"
     color: "transparent"
@@ -19,9 +22,9 @@ Window {
     minimumWidth: completo.larguraMinima
     maximumWidth: completo.larguraMaxima
 
-    onWidthChanged: if (visible) ponte.guardarLargura(width)
-    onXChanged: if (visible) ponte.guardarLugar(x, y)
-    onYChanged: if (visible) ponte.guardarLugar(x, y)
+    onWidthChanged: if (puxada) ponte.guardarLargura(width)
+    onXChanged: if (arrastada) ponte.guardarLugar(x, y)
+    onYChanged: if (arrastada) ponte.guardarLugar(x, y)
 
     Completo {
         id: completo
@@ -35,7 +38,12 @@ Window {
 
     DragHandler {
         target: null
-        onActiveChanged: if (active) janela.startSystemMove()
+        onActiveChanged: {
+            if (!active)
+                return;
+            janela.arrastada = true;
+            janela.startSystemMove();
+        }
     }
 
     TapHandler {
@@ -48,6 +56,9 @@ Window {
         height: parent.height
         anchors.right: parent.right
         cursorShape: Qt.SizeHorCursor
-        onPressed: janela.startSystemResize(Qt.RightEdge)
+        onPressed: {
+            janela.puxada = true;
+            janela.startSystemResize(Qt.RightEdge);
+        }
     }
 }

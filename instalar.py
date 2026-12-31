@@ -194,7 +194,7 @@ def instalar_aplicativo(opcoes):
         if r.returncode:
             sys.exit("Não consegui criar o ambiente do Python. No Debian e no Ubuntu, instale o python3-venv.\n" + (r.stderr or r.stdout))
     print("Aplicativo: baixando o Qt, cerca de 100 MB na primeira vez.", flush=True)
-    r = rodar(str(PYTHON), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "PySide6-Essentials>=6.8,<7")
+    r = rodar(str(PYTHON), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "PySide6-Essentials>=6.8,<6.13")
     if r.returncode:
         sys.exit("Não consegui baixar o Qt:\n" + (r.stderr or r.stdout))
     shutil.rmtree(PROGRAMA, ignore_errors=True)

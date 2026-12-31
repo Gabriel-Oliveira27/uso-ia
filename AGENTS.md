@@ -1,22 +1,34 @@
 # Guia para o agente
 
-Este projeto foi feito por IA, para IA: a instalação foi pensada para você conduzir. É um widget do KDE Plasma 6 que mostra os limites de 5 horas e semanal do Claude Code e do Codex.
+Este projeto foi feito por IA, para IA: a instalação foi pensada para você conduzir. Ele mostra os limites de 5 horas e semanal do Claude Code e do Codex. No KDE Plasma 6 é um widget. No Windows, no macOS e nos outros Linux é um aplicativo em janela própria.
 
 Se a pessoa pediu para instalar, siga os passos abaixo. Responda no idioma dela.
 
 ## Instalar
 
-1. Confira os requisitos: `plasmashell --version` precisa ser 6 ou maior, e `kpackagetool6` e `python3` precisam existir. Se faltar algo, avise e pare.
-2. Pergunte onde a pessoa quer o widget: área de trabalho, barra ou os dois.
-3. Avise que a barra pode piscar uma vez, sem fechar janelas.
+1. Descubra o caminho:
+
+   | Sistema | Caminho | Requisitos |
+   |---|---|---|
+   | Linux com `plasmashell --version` 6 ou maior | Widget | `kpackagetool6` e Python 3.9 |
+   | Windows, macOS ou outro Linux | Aplicativo | Python 3.10. No Debian e no Ubuntu, também o `python3-venv` |
+
+   Se faltar algo, avise e pare.
+2. Pergunte a preferência. No widget: área de trabalho, barra ou os dois. No aplicativo: se ele deve abrir junto com o sistema.
+3. Avise o que vai acontecer. No widget, a barra pode piscar uma vez. No aplicativo, ele baixa cerca de 100 MB na primeira vez.
 4. Rode na raiz do projeto, só com as opções escolhidas:
 
    ```
-   python3 instalar.py --na-mesa --na-barra
+   python3 instalar.py --na-mesa --na-barra     # Plasma 6
+   python3 instalar.py --abrir-junto            # macOS e outros Linux
+   py instalar.py --abrir-junto                 # Windows
    ```
 
-5. Confira com `python3 ~/.local/bin/uso-ia ler`. Cada serviço em uso deve ter `atualizado` com um número.
-6. Conte o que mudou: o widget em `~/.local/share/plasma/plasmoids/local.uso-ia`, o coletor em `~/.local/bin/uso-ia` e a `statusLine` em `~/.claude/settings.json`, com cópia em `settings.json.antes-uso-ia`.
+5. Confira com `python3 ~/.local/bin/uso-ia ler`. No Windows, use `~/.local/bin/uso-ia.cmd ler`. Cada serviço em uso deve ter `atualizado` com um número.
+6. Conte o que mudou:
+   - o coletor em `~/.local/bin/uso-ia`;
+   - a `statusLine` em `~/.claude/settings.json`, com cópia em `settings.json.antes-uso-ia`;
+   - o widget em `~/.local/share/plasma/plasmoids/local.uso-ia`, ou o aplicativo na pasta que o instalador mostrou.
 
 Rodar o instalador de novo é seguro: ele atualiza e não duplica o widget.
 
@@ -29,6 +41,8 @@ Rodar o instalador de novo é seguro: ele atualiza e não duplica o widget.
 | Codex sem leitura | Nenhuma sessão em `~/.codex/sessions` | Usar o Codex uma vez |
 | Widget antigo depois de atualizar | O Plasma guarda o QML na memória | `systemctl --user restart plasma-plasmashell.service` |
 | Erro no widget | QML | `journalctl --user -b -o cat \| grep uso-ia` |
+| Aplicativo não abre | Erro ao iniciar | Rodar `aplicativo/uso_ia.py` com o Python da pasta `venv`, na pasta de instalação, e ler o erro |
+| Sem ícone ao lado do relógio | O GNOME não mostra ícones sem extensão | Usar o botão direito na janela |
 
 ## Remover
 
@@ -44,6 +58,9 @@ Rodar o instalador de novo é seguro: ele atualiza e não duplica o widget.
 
 - `coletor/uso-ia` lê os limites. Uma sessão parada não pode trocar um número novo por um antigo.
 - `plasmoide/contents/ui/Completo.qml` é o cartão, `Compacto.qml` é a barra, `Rosca.qml` e `Barra.qml` são os medidores e `formato.js` cuida dos textos.
-- Nada de processo ligado o tempo todo nem animação contínua.
-- As animações param quando a pessoa desliga os efeitos no sistema.
-- Rode os dois testes do README antes de entregar.
+- `aplicativo/` abre o mesmo `Completo.qml`. A pasta `pecas` imita só as partes do Plasma que ele usa: se usar uma parte nova, acrescente lá.
+- O widget não pode ter processo ligado o tempo todo. Nada de animação contínua em nenhum dos dois.
+- No Windows, a linha de status pode rodar no Git Bash ou no PowerShell. O comando precisa servir nos dois.
+- No widget, as animações param quando a pessoa desliga os efeitos do Plasma.
+- Rode os testes do README antes de entregar. O GitHub repete em Windows, macOS e Ubuntu.
+- A `main` só muda por pull request, e quem aceita é o dono do projeto.

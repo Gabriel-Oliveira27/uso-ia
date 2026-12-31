@@ -177,7 +177,12 @@ class Aplicativo:
         self.bandeja.activated.connect(self.clique_na_bandeja)
         self.bandeja.show()
         self.posicionar()
+        self.janela.widthChanged.connect(self.encostar)
         self.janela.show()
+
+    def encostar(self):
+        if not (self.ponte.ajustes.contains("x") or self.janela.property("puxada")):
+            self.posicionar()
 
     def criar_menu(self):
         menu = QMenu()

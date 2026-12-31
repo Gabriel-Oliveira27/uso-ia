@@ -84,6 +84,24 @@ class Aplicativo(unittest.TestCase):
         self.fotografar("estreito")
         self.janela.setWidth(larga)
         self.assertTrue(esperar(lambda: self.janela.height() == alta))
+        self.assertFalse(self.ajustes.contains("largura"))
+        self.janela.setProperty("puxada", True)
+        self.janela.setWidth(larga + 20)
+        self.assertTrue(esperar(lambda: self.ajustes.value("largura", 0, type=int) == larga + 20))
+        self.janela.setWidth(larga)
+        self.janela.setProperty("puxada", False)
+        self.ajustes.remove("largura")
+
+    def test_3a_um_servico_encolhe_e_volta(self):
+        area = app.primaryScreen().availableGeometry()
+        larga, os_dois = self.janela.width(), self.app.ponte.valores
+        self.app.ponte.receber({"claude": os_dois["claude"], "codex": {"cinco_horas": None, "semana": None, "atualizado": None}})
+        self.assertTrue(esperar(lambda: self.janela.width() < larga * 0.7))
+        self.assertTrue(esperar(lambda: area.right() - self.janela.x() - self.janela.width() == 24))
+        self.app.ponte.receber(os_dois)
+        self.assertTrue(esperar(lambda: self.janela.width() == larga))
+        self.assertFalse(self.ajustes.contains("largura"))
+        self.assertFalse(self.ajustes.contains("x"))
 
     def test_3b_tema_escuro(self):
         app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
