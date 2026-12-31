@@ -37,6 +37,18 @@ python3 instalar.py --na-mesa --na-barra
 
 Sem opções, ele só instala, e você adiciona "Uso de IA" pelo menu de widgets. Para atualizar, rode `git pull` e o instalador de novo.
 
+## Onde funciona
+
+O que conta é o ambiente gráfico, não a distribuição.
+
+| Sistema | Funciona? |
+|---|---|
+| Linux com KDE Plasma 6 | Sim. Testado no CachyOS com o Plasma 6.8 |
+| Plasma 6 sem systemd | Instala, mas você adiciona o widget pelo menu e recarrega o Plasma |
+| Linux com Plasma 5 | Não |
+| GNOME, Cinnamon, XFCE, Hyprland | Não |
+| Windows e macOS | Não |
+
 ## Ele se ajusta ao lugar
 
 ![Fechado, aberto, estreito, com um serviço só e na barra](imagens/widget.png)
