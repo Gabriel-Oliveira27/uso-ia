@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Uso de 5 horas e semanal do Claude Code e do Codex, sem ler senha nem token.
+
+uso-ia guardar  recebe o JSON da linha de status do Claude Code, guarda os limites e mostra um resumo
+uso-ia guardar --junto COMANDO  guarda os limites e mostra a linha de status que a pessoa já usava
+uso-ia ler      devolve em JSON os limites dos dois, para o widget do Plasma
+"""
+import fcntl
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+CASA = Path.home()
+GUARDADO = Path(os.environ.get("XDG_CACHE_HOME", CASA / ".cache")) / "uso-ia" / "claude.json"
+SESSOES_CODEX = Path(os.environ.get("CODEX_HOME", CASA / ".codex")) / "sessions"
+FIM_DO_ARQUIVO = 1024 * 1024
+MAX_SESSOES = 30
+
+
+def numero(valor):
+    return valor if isinstance(valor, (int, float)) and not isinstance(valor, bool) else None
+
+
+def janela(usado, renova):
+    usado, renova = numero(usado), numero(renova)
+    if usado is None or not math.isfinite(usado) or not 0 <= usado <= 100:
+        return None
+    return {"usado": round(usado, 1), "renova": int(renova) if renova and math.isfinite(renova) and renova > 0 else None}
+
+
+def ler_guardado():
+    try:
+        dados = json.loads(GUARDADO.read_text())
+        return dados if isinstance(dados, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def atualizar_cache(entrada, novo):
+    sessao = entrada.get("session_id")
+    marca = numero((entrada.get("cost") or {}).get("total_api_duration_ms"))
+    GUARDADO.parent.mkdir(parents=True, exist_ok=True)
+    # A trava usa um arquivo estável porque o JSON é substituído atomicamente.
+    with GUARDADO.with_suffix(".lock").open("a") as trava:
+        fcntl.flock(trava, fcntl.LOCK_EX)
+        guardado = ler_guardado()
+        vistas = guardado.get("sessoes") or {}
+        anterior = numero(vistas.get(sessao))
+        if sessao and anterior is not None and (marca is None or marca <= anterior):
+            return guardado
+
+        agora = int(time.time())
+        aceitou = False
+        for chave, leitura in novo.items():
+            if not leitura:
+                continue
+            previa = guardado.get(chave) or {}
+            fim = previa.get("renova")
+            novo_fim = leitura.get("renova")
+            if novo_fim and novo_fim <= agora:
+                continue
+            if fim and fim > agora:
+                # Uma sessão atrasada pode reaparecer mesmo depois de sair de "vistas".
+                if (novo_fim and novo_fim < fim) or leitura["usado"] < previa["usado"]:
+                    continue
+                if not novo_fim:
+                    leitura = {**leitura, "renova": fim}
+            if leitura != previa or (sessao and marca is not None):
+                guardado[chave] = leitura
+                aceitou = True
+        if aceitou:
+            guardado["atualizado"] = agora
+        if sessao and marca is not None:
+            vistas.pop(sessao, None)
+            vistas[sessao] = marca
+            guardado["sessoes"] = dict(list(vistas.items())[-MAX_SESSOES:])
+        if aceitou or (sessao and marca is not None):
+            provisorio = GUARDADO.with_suffix(f".{os.getpid()}.tmp")
+            provisorio.write_text(json.dumps(guardado))
+            provisorio.replace(GUARDADO)
+        return guardado
+
+
+def guardar(junto=None):
+    bruto = sys.stdin.buffer.read()
+    try:
+        resumo = guardar_limites(json.loads(bruto))
+    except (OSError, ValueError, TypeError, AttributeError):
+        resumo = ""
+    if junto:
+        sys.exit(subprocess.run(junto, shell=True, input=bruto).returncode)
+    print(resumo)
+
+
+def guardar_limites(entrada):
+    limites = entrada.get("rate_limits") or {}
+    cinco = limites.get("five_hour") or {}
+    semana = limites.get("seven_day") or {}
+    novo = {
+        "cinco_horas": janela(cinco.get("used_percentage"), cinco.get("resets_at")),
+        "semana": janela(semana.get("used_percentage"), semana.get("resets_at")),
+    }
+    guardado = atualizar_cache(entrada, novo) if any(novo.values()) else ler_guardado()
+
+    partes = []
+    for nome, chave in (("5h", "cinco_horas"), ("semana", "semana")):
+        atual = vencida(guardado.get(chave))
+        if atual:
+            valor = "n/d" if atual["usado"] is None else f"{atual['usado']:.0f}%"
+            partes.append(f"{nome} {valor}")
+    return " · ".join(partes)
+
+
+def vencida(j):
+    """Conserve a renovação vencida até chegar uma leitura da nova janela."""
+    if j and j.get("renova") and j["renova"] <= time.time():
+        return {"usado": None, "renova": j["renova"]}
+    return j
+
+
+def limites_do_codex(arquivo):
+    with open(arquivo, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        f.seek(max(0, f.tell() - FIM_DO_ARQUIVO))
+        linhas = f.read().splitlines()
+    for linha in reversed(linhas):
+        if b'"rate_limits"' not in linha:
+            continue
+        try:
+            registro = json.loads(linha)
+        except ValueError:
+            continue
+        carga = registro.get("payload") or {}
+        limites = carga.get("rate_limits") or (carga.get("info") or {}).get("rate_limits")
+        # Alguns modelos têm limite próprio; aqui interessa o geral da conta.
+        if not limites or limites.get("limit_id") not in (None, "codex"):
+            continue
+        saida = {"cinco_horas": None, "semana": None}
+        for chave in ("primary", "secondary"):
+            j = limites.get(chave) or {}
+            minutos = numero(j.get("window_minutes"))
+            if minutos:
+                destino = "cinco_horas" if minutos <= 24 * 60 else "semana"
+                saida[destino] = janela(j.get("used_percent"), j.get("resets_at"))
+        if not (saida["cinco_horas"] or saida["semana"]):
+            continue
+        try:
+            quando = datetime.fromisoformat(registro["timestamp"].replace("Z", "+00:00")).timestamp()
+        except (KeyError, ValueError, AttributeError):
+            quando = os.path.getmtime(arquivo)
+        saida["atualizado"] = int(quando)
+        return saida
+    return None
+
+
+def codex():
+    arquivos = []
+    for pasta, _, nomes in os.walk(SESSOES_CODEX):
+        for nome in nomes:
+            if nome.endswith(".jsonl"):
+                caminho = os.path.join(pasta, nome)
+                try:
+                    arquivos.append((os.path.getmtime(caminho), caminho))
+                except OSError:
+                    pass
+    achados = []
+    for _, caminho in sorted(arquivos, reverse=True)[:6]:
+        try:
+            achado = limites_do_codex(caminho)
+        except OSError:
+            achado = None
+        if achado:
+            achados.append(achado)
+    return max(achados, key=lambda a: a["atualizado"]) if achados else {}
+
+
+def ler():
+    saida = {}
+    for nome, dados in (("claude", ler_guardado()), ("codex", codex())):
+        saida[nome] = {
+            "cinco_horas": vencida(dados.get("cinco_horas")),
+            "semana": vencida(dados.get("semana")),
+            "atualizado": dados.get("atualizado"),
+        }
+    print(json.dumps(saida))
+
+
+if __name__ == "__main__":
+    acao = sys.argv[1] if len(sys.argv) > 1 else "ler"
+    if acao == "guardar":
+        guardar(sys.argv[3] if len(sys.argv) > 3 and sys.argv[2] == "--junto" else None)
+    elif acao == "ler":
+        ler()
+    else:
+        sys.exit(__doc__)

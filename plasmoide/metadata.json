@@ -1,0 +1,13 @@
+{
+    "KPlugin": {
+        "Id": "local.uso-ia",
+        "Name": "Uso de IA",
+        "Description": "Limites de 5 horas e semanal do Claude Code e do Codex",
+        "Icon": "speedometer",
+        "Category": "System Information",
+        "License": "MIT",
+        "Version": "1.2"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
