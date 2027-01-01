@@ -1,32 +1,43 @@
 import json
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
+WINDOWS = sys.platform == "win32"
+PLASMA = bool(sys.platform == "linux" and shutil.which("kpackagetool6"))
+RESUMO = "5h 12% | semana 30%" if WINDOWS else "5h 12% · semana 30%"
+CONCHAS = [["sh", "-c"]]
+if WINDOWS:
+    CONCHAS = [["powershell", "-NoProfile", "-Command"], [r"C:\Program Files\Git\bin\bash.exe", "-c"]]
 
 
 class Projeto(unittest.TestCase):
     def setUp(self):
-        self.pasta = tempfile.TemporaryDirectory()
+        self.pasta = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.pasta.cleanup)
         self.casa = Path(self.pasta.name)
         fora = ("XDG_", "CLAUDE_", "CODEX_")
         self.ambiente = {k: v for k, v in os.environ.items() if not k.startswith(fora)}
-        self.ambiente["HOME"] = str(self.casa)
+        unidade, resto = os.path.splitdrive(str(self.casa))
+        self.ambiente.update(HOME=str(self.casa), USERPROFILE=str(self.casa), HOMEDRIVE=unidade, HOMEPATH=resto,
+                             LOCALAPPDATA=str(self.casa / "AppData/Local"), PYTHONUTF8="1", XDG_CURRENT_DESKTOP="KDE")
         self.ajustes = self.casa / ".claude/settings.json"
 
     def rodar(self, *comando, entrada=None):
-        return subprocess.run(comando, env=self.ambiente, input=entrada, capture_output=True, text=True, timeout=30)
+        return subprocess.run(comando, env=self.ambiente, input=entrada, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
 
     def coletor(self, *partes, entrada=None):
-        return self.rodar("python3", str(RAIZ / "coletor/uso-ia"), *partes, entrada=entrada)
+        return self.rodar(sys.executable, str(RAIZ / "coletor/uso-ia"), *partes, entrada=entrada)
 
     def instalar(self, *partes):
-        return self.rodar("python3", "-B", str(RAIZ / "instalar.py"), "--sem-recarregar", *partes)
+        extra = [] if PLASMA else ["--so-coletor"]
+        return self.rodar(sys.executable, "-B", str(RAIZ / "instalar.py"), "--sem-recarregar", *extra, *partes)
 
     def leitura(self):
         return json.loads(self.coletor("ler").stdout)
@@ -42,7 +53,7 @@ class Projeto(unittest.TestCase):
         self.ajustes.write_text(texto)
 
     def test_claude(self):
-        self.assertEqual(self.coletor("guardar", entrada=self.status(12)).stdout.strip(), "5h 12% · semana 30%")
+        self.assertEqual(self.coletor("guardar", entrada=self.status(12)).stdout.strip(), RESUMO)
         self.assertEqual(self.leitura()["claude"]["cinco_horas"]["usado"], 12)
 
     def test_sessao_parada_nao_volta_o_numero(self):
@@ -72,15 +83,32 @@ class Projeto(unittest.TestCase):
         for _ in range(2):
             r = self.instalar()
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertTrue((self.casa / ".local/share/plasma/plasmoids/local.uso-ia/metadata.json").exists())
+        self.assertEqual((self.casa / ".local/share/plasma/plasmoids/local.uso-ia/metadata.json").exists(), PLASMA)
         comando = json.loads(self.ajustes.read_text())["statusLine"]["command"]
-        r = self.rodar("sh", "-c", comando, entrada=self.status(12))
-        self.assertEqual(r.stdout.strip(), "5h 12% · semana 30%")
+        for concha in CONCHAS:
+            with self.subTest(concha=concha[0]):
+                r = self.rodar(*concha, comando, entrada=self.status(12))
+                self.assertEqual(r.stdout.strip(), RESUMO, r.stderr)
         self.assertEqual(self.instalar("--remover").returncode, 0)
         self.assertEqual(json.loads(self.ajustes.read_text()), {"model": "x"})
         self.assertFalse((self.casa / ".local/bin/uso-ia").exists())
         self.assertFalse((self.casa / ".local/share/plasma/plasmoids/local.uso-ia").exists())
 
+    @unittest.skipUnless(WINDOWS, "só no Windows")
+    def test_mantem_a_linha_de_status_no_windows(self):
+        antes = {"statusLine": {"type": "command", "command": "echo 'minha linha'"}}
+        self.escrever_ajustes(json.dumps(antes))
+        self.instalar()
+        comando = json.loads(self.ajustes.read_text())["statusLine"]["command"]
+        for numero, concha in enumerate(CONCHAS, 1):
+            with self.subTest(concha=concha[0]):
+                r = self.rodar(*concha, comando, entrada=self.status(12 + numero, marca=numero))
+                self.assertEqual(r.stdout.strip(), "minha linha", r.stderr)
+                self.assertEqual(self.leitura()["claude"]["cinco_horas"]["usado"], 12 + numero)
+        self.instalar("--remover")
+        self.assertEqual(json.loads(self.ajustes.read_text()), antes)
+
+    @unittest.skipIf(WINDOWS, "usa o sh")
     def test_mantem_a_linha_de_status_da_pessoa(self):
         antes = {"statusLine": {"type": "command", "command": "printf 'eu: '; wc -c | tr -d ' '", "padding": 1}}
         self.escrever_ajustes(json.dumps(antes))

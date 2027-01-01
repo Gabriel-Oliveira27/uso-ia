@@ -3,23 +3,48 @@
 
 uso-ia guardar  recebe o JSON da linha de status do Claude Code, guarda os limites e mostra um resumo
 uso-ia guardar --junto COMANDO  guarda os limites e mostra a linha de status que a pessoa já usava
+uso-ia guardar --anterior       o mesmo, com o comando salvo em um arquivo (usado no Windows)
 uso-ia ler      devolve em JSON os limites dos dois, para o widget do Plasma
 """
-import fcntl
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+    import msvcrt
 
 CASA = Path.home()
 GUARDADO = Path(os.environ.get("XDG_CACHE_HOME", CASA / ".cache")) / "uso-ia" / "claude.json"
 SESSOES_CODEX = Path(os.environ.get("CODEX_HOME", CASA / ".codex")) / "sessions"
 FIM_DO_ARQUIVO = 1024 * 1024
 MAX_SESSOES = 30
+ANTERIOR = Path(__file__).resolve().with_name("uso-ia-anterior.txt")
+
+
+@contextmanager
+def trancado(caminho):
+    with caminho.open("a+b") as trava:
+        if fcntl:
+            fcntl.flock(trava, fcntl.LOCK_EX)
+            yield
+            return
+        trava.seek(0)
+        msvcrt.locking(trava.fileno(), msvcrt.LK_LOCK, 1)
+        try:
+            yield
+        finally:
+            trava.seek(0)
+            msvcrt.locking(trava.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def numero(valor):
@@ -35,7 +60,7 @@ def janela(usado, renova):
 
 def ler_guardado():
     try:
-        dados = json.loads(GUARDADO.read_text())
+        dados = json.loads(GUARDADO.read_text(encoding="utf-8"))
         return dados if isinstance(dados, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -46,8 +71,7 @@ def atualizar_cache(entrada, novo):
     marca = numero((entrada.get("cost") or {}).get("total_api_duration_ms"))
     GUARDADO.parent.mkdir(parents=True, exist_ok=True)
     # A trava usa um arquivo estável porque o JSON é substituído atomicamente.
-    with GUARDADO.with_suffix(".lock").open("a") as trava:
-        fcntl.flock(trava, fcntl.LOCK_EX)
+    with trancado(GUARDADO.with_suffix(".lock")):
         guardado = ler_guardado()
         vistas = guardado.get("sessoes") or {}
         anterior = numero(vistas.get(sessao))
@@ -81,7 +105,7 @@ def atualizar_cache(entrada, novo):
             guardado["sessoes"] = dict(list(vistas.items())[-MAX_SESSOES:])
         if aceitou or (sessao and marca is not None):
             provisorio = GUARDADO.with_suffix(f".{os.getpid()}.tmp")
-            provisorio.write_text(json.dumps(guardado))
+            provisorio.write_text(json.dumps(guardado), encoding="utf-8")
             provisorio.replace(GUARDADO)
         return guardado
 
@@ -93,8 +117,27 @@ def guardar(junto=None):
     except (OSError, ValueError, TypeError, AttributeError):
         resumo = ""
     if junto:
-        sys.exit(subprocess.run(junto, shell=True, input=bruto).returncode)
+        sys.exit(rodar_linha(junto, bruto))
     print(resumo)
+
+
+def rodar_linha(comando, bruto):
+    if os.name != "nt":
+        return subprocess.run(comando, shell=True, input=bruto).returncode
+    bash = shutil.which("bash") if os.environ.get("MSYSTEM") else None
+    concha = [bash, "-c"] if bash else ["powershell", "-NoProfile", "-Command"]
+    return subprocess.run([*concha, comando], input=bruto).returncode
+
+
+def pedido_junto(partes):
+    if partes[:1] == ["--junto"] and len(partes) > 1:
+        return partes[1]
+    if partes[:1] == ["--anterior"]:
+        try:
+            return ANTERIOR.read_text(encoding="utf-8").strip() or None
+        except OSError:
+            return None
+    return None
 
 
 def guardar_limites(entrada):
@@ -113,7 +156,7 @@ def guardar_limites(entrada):
         if atual:
             valor = "n/d" if atual["usado"] is None else f"{atual['usado']:.0f}%"
             partes.append(f"{nome} {valor}")
-    return " · ".join(partes)
+    return (" | " if os.name == "nt" else " · ").join(partes)
 
 
 def vencida(j):
@@ -179,7 +222,7 @@ def codex():
     return max(achados, key=lambda a: a["atualizado"]) if achados else {}
 
 
-def ler():
+def leituras():
     saida = {}
     for nome, dados in (("claude", ler_guardado()), ("codex", codex())):
         saida[nome] = {
@@ -187,14 +230,15 @@ def ler():
             "semana": vencida(dados.get("semana")),
             "atualizado": dados.get("atualizado"),
         }
-    print(json.dumps(saida))
+    return saida
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     acao = sys.argv[1] if len(sys.argv) > 1 else "ler"
     if acao == "guardar":
-        guardar(sys.argv[3] if len(sys.argv) > 3 and sys.argv[2] == "--junto" else None)
+        guardar(pedido_junto(sys.argv[2:]))
     elif acao == "ler":
-        ler()
+        print(json.dumps(leituras()))
     else:
         sys.exit(__doc__)
